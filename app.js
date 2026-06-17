@@ -116,6 +116,7 @@ let rafId = null;
 let lastVideoTime = -1;
 let lastDebugUpdate = 0;
 let faceDetected = false;
+let measurementStartTime = null;
 
 function renderHabitRows() {
     habitListEl.innerHTML = '';
@@ -489,12 +490,77 @@ async function startMeasurement() {
     btnMeasure.textContent = '캘리브레이션 중... (정면 유지)';
     await runCalibrationSample();
 
+    measurementStartTime = performance.now();
     btnMeasure.disabled = false;
     btnMeasure.textContent = LABEL_MEASURE_STOP;
     btnRecalibrate.disabled = false;
 }
 
+function formatDuration(ms) {
+    const totalSec = Math.round(ms / 1000);
+    const min = Math.floor(totalSec / 60);
+    const sec = totalSec % 60;
+    if (min > 0) return `${min}분 ${sec}초`;
+    return `${sec}초`;
+}
+
+function showReport(elapsedMs, records) {
+    document.getElementById('report-modal')?.remove();
+
+    const total = records.reduce((a, r) => a + r.count, 0);
+    const detected = records.filter((r) => r.count > 0).sort((a, b) => b.count - a.count);
+
+    const overlay = document.createElement('div');
+    overlay.id = 'report-modal';
+    overlay.className =
+        'fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4';
+
+    const rowsHtml = detected.length
+        ? detected
+              .map(
+                  (r) => `
+        <div class="flex justify-between items-center bg-gray-700 px-3 py-2 rounded-lg">
+            <span class="text-sm">${r.label}</span>
+            <span class="text-lg font-bold ${r.accentClass}">${r.count}회</span>
+        </div>`
+              )
+              .join('')
+        : `<p class="text-center text-gray-400 py-4">감지된 습관이 없습니다. 훌륭해요! 🎉</p>`;
+
+    overlay.innerHTML = `
+    <div class="bg-gray-800 w-full max-w-md rounded-2xl shadow-2xl p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+        <div class="text-center space-y-1">
+            <h2 class="text-2xl font-bold text-teal-400">📋 측정 리포트</h2>
+            <p class="text-gray-300">
+                <span class="font-semibold text-white">${formatDuration(elapsedMs)}</span> 동안
+                총 <span class="font-semibold text-white">${total}회</span>의 무의식적 습관이 감지되었습니다.
+            </p>
+        </div>
+        <div class="space-y-2">${rowsHtml}</div>
+        <button id="report-close" type="button"
+            class="w-full bg-teal-500 hover:bg-teal-600 text-white font-bold py-3 px-4 rounded-lg transition">
+            닫기
+        </button>
+    </div>`;
+
+    document.body.appendChild(overlay);
+    const close = () => overlay.remove();
+    overlay.querySelector('#report-close').addEventListener('click', close);
+    overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) close();
+    });
+}
+
 function stopMeasurement() {
+    if (measurementStartTime !== null) {
+        const elapsedMs = performance.now() - measurementStartTime;
+        const records = habitStates
+            .filter((h) => h.status === 'implemented')
+            .map((h) => ({ label: h.label, count: h.count, accentClass: h.accentClass }));
+        showReport(elapsedMs, records);
+    }
+    measurementStartTime = null;
+
     turnCameraOff();
     habitStates.forEach((h) => {
         if (h.status !== 'implemented') return;
